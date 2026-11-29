@@ -1,156 +1,125 @@
 import {upload} from '@vercel/blob/client';
 const $=id=>document.getElementById(id);
-const sample={id:'sample',title:'Fractured Hollow Mask',image:'/assets/concept.png',poster:'/assets/render.png',model:'/assets/mask.glb'};
-const items=[sample];
-let password='',board=true;
-const personal=new Map();
-try{for(const [k,v] of JSON.parse(localStorage.getItem('box-layout')||'[]'))personal.set(k,v)}catch{}
-const button=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b};
-async function request(body){
-  const res=await fetch('/api/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!res.headers.get('content-type')?.includes('json'))throw Error('Owner tools require the Vercel deployment with Blob storage connected.');
-  const result=await res.json();
-  if(!res.ok)throw Error(result.error||'Request failed.');
-  return result;
+const board=$('board'), surface=$('surface');
+const entries=new Map(), overrides=new Map();
+let password='', topLayer=1;
+const say=text=>{$('status').textContent=text};
+const db=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('form-vault-free-board',1);
+  req.onupgradeneeded=()=>{req.result.createObjectStore('files',{keyPath:'id'});req.result.createObjectStore('layout',{keyPath:'id'})};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+});
+async function storage(store,method,value){
+  const tx=(await db).transaction(store,method==='getAll'?'readonly':'readwrite');
+  const request=tx.objectStore(store)[method](...(value===undefined?[]:[value]));
+  return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve(request.result);tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error)});
 }
-async function change(item,action,data={}){
+async function api(body){
+  const response=await fetch('/api/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,password})});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'Shared board unavailable.');
+  return data;
+}
+const el=tag=>document.createElement(tag);
+const rel=(x,y)=>({x:Math.max(0,x)/innerWidth,y:Math.max(0,y)/innerHeight});
+function displayed(entry){return {...entry,...(!password||entry.local?overrides.get(entry.id):{})}}
+function viewer(entry){
+  const media=el(entry.kind==='model'?'model-viewer':'img');media.src=entry.url;media.alt=entry.title;
+  if(entry.kind==='model'){media.setAttribute('camera-controls','');media.setAttribute('shadow-intensity','0.6')}
+  $('title').textContent=entry.title;$('hint').textContent=entry.kind==='model'?'Drag to orbit · Pinch or scroll to zoom':'';
+  $('stage').replaceChildren(media);$('viewer').showModal();
+}
+async function edit(entry,patch){
   try{
-    await request({id:item.id,password,action,...data});
-    if(action==='delete')items.splice(items.indexOf(item),1);
-    else if(action==='moveBox')item.positions={...item.positions,[data.box]:data.position};
-    else Object.assign(item,data);
-    $('status').textContent=action==='delete'?'Pair deleted.':'Changes saved.';
-  }catch(error){$('status').textContent=error.message}
-  render();
-}
-$('manage').onclick=()=>{
-  if(password){password='';$('manage').textContent='Manage';render()}
-  else $('login').showModal();
-};
-$('unlock').onsubmit=async e=>{
-  e.preventDefault();
-  const value=new FormData(e.target).get('password');
-  try{await request({action:'login',password:value});password=value;e.target.reset();$('authStatus').textContent='';$('login').close();$('manage').textContent='Lock gallery';render()}
-  catch(error){$('authStatus').textContent=error.message}
-};
-$('layout').textContent='List view';
-$('layout').onclick=()=>{board=!board;$('layout').textContent=board?'List view':'Free board';render()};
-function enableDrag(card,item,box,position){
-  let start,dragged=false;
-  const key=item.id+'/'+box;
-  function save(next){
-    position=next;
-    place(card,next);
-    if(password){change(item,'moveBox',{box,position:next});return}
-    personal.set(key,next);
-    try{localStorage.setItem('box-layout',JSON.stringify([...personal]));$('status').textContent='Layout saved on this device.'}
-    catch{$('status').textContent='Layout updated for this visit.'}
-  }
-  const clamp=n=>Math.max(0,Math.min(1,n));
-  function relative(dx,dy){
-    const parent=card.parentElement;
-    return {x:clamp(position.x+dx/Math.max(1,parent.clientWidth-card.offsetWidth)),y:clamp(position.y+dy/Math.max(1,parent.clientHeight-card.offsetHeight))};
-  }
-  card.onpointerdown=e=>{
-    if(!e.isPrimary||e.button!==0)return;
-    dragged=false;start={x:e.clientX,y:e.clientY};
-    card.setPointerCapture(e.pointerId);
-  };
-  card.onpointermove=e=>{
-    if(!start||!e.isPrimary)return;
-    const dx=e.clientX-start.x,dy=e.clientY-start.y;
-    if(Math.hypot(dx,dy)>5)dragged=true;
-    if(dragged)place(card,relative(dx,dy));
-  };
-  card.onpointercancel=()=>{start=null;place(card,position)};
-  card.onpointerup=e=>{
-    if(!start||!e.isPrimary)return;
-    if(dragged)save(relative(e.clientX-start.x,e.clientY-start.y));
-    start=null;
-  };
-  card.onkeydown=e=>{
-    const delta={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];
-    if(delta){e.preventDefault();save(relative(...delta))}
-  };
-  card.onclick=e=>{if(e.detail===0||!dragged)openAsset(item,box==='model');dragged=false};
+    if(password&&!entry.local){
+      const action=patch.position?'moveBox':patch.hidden?(entry.single?'delete':'hideBox'):'renameBox';
+      await api({action,id:entry.row,box:entry.kind,...patch});Object.assign(entry,patch);
+    }else{
+      const update={...overrides.get(entry.id),...patch,id:entry.id};
+      if(entry.local&&patch.hidden){await storage('files','delete',entry.id);entries.delete(entry.id);URL.revokeObjectURL(entry.url);await storage('layout','delete',entry.id)}
+      else{await storage('layout','put',update);overrides.set(entry.id,update)}
+    }
+    draw(entry);say(password&&!entry.local?'Shared board saved.':'Saved in this browser.');
+  }catch(error){draw(entry);say(error.message)}
 }
 function place(tile,p){
-  tile.style.left=p.x*100+'%';tile.style.top=p.y*100+'%';
-  tile.style.transform='translate('+(-p.x*100)+'%,'+(-p.y*100)+'%)';
+  tile.style.left=p.x*innerWidth+'px';tile.style.top=p.y*innerHeight+'px';
 }
-const element=(tag,cls,txt)=>{const el=document.createElement(tag);el.className=cls;if(txt)el.textContent=txt;return el};
-function openAsset(item,isModel){
-  const viewer=$('viewer'), stage=$('stage');
-  $('viewTitle').textContent=item.title;
-  stage.replaceChildren();
-  $('hint').textContent=isModel?'Drag to orbit · Right-drag or use two fingers to pan · Scroll or pinch to zoom':'Reference image';
-  if(isModel){
-    const el=document.createElement('model-viewer');
-    el.setAttribute('camera-controls','');el.setAttribute('shadow-intensity','0.7');
-    el.alt=item.title;el.poster=item.poster;el.src=item.model;
-    el.addEventListener('error',()=>{$('hint').textContent='The model could not be displayed. Try a browser with WebGL enabled.'});
-    stage.append(el,button('Reset view',()=>{el.cameraOrbit='auto auto auto';el.cameraTarget='auto auto auto';el.fieldOfView='auto';el.jumpCameraToGoal?.()}));
-    import('@google/model-viewer').catch(()=>{$('hint').textContent='Viewer failed to load. Refresh and try again.'});
-  }else{const img=new Image();img.src=item.image;img.alt=item.title;stage.append(img)}
-  viewer.showModal();
+function draw(entry){
+  entry.tile?.remove();
+  const item=displayed(entry);
+  if(item.hidden||!entries.has(entry.id))return;
+  const tile=el('article');entry.tile=tile;tile.className='tile';place(tile,item.position);
+  const button=el('button');button.className='asset';button.setAttribute('aria-label',item.title+' · Drag to move or click to open');
+  const art=el('div');art.className='art';
+  if(item.poster||item.kind==='image'){const img=el('img');img.src=item.poster||item.url;img.alt='';img.draggable=false;art.append(img)}
+  else{const model=el('model-viewer');model.src=item.url;model.alt=item.title;model.tabIndex=-1;model.setAttribute('interaction-prompt','none');art.append(model)}
+  const cap=el('span');cap.className='caption';const name=el('span'), kind=el('small');
+  name.textContent=item.title;kind.textContent=item.kind==='model'?'3D model':'Image';cap.append(name,kind);button.append(art,cap);
+  let start=null,dragged=false;
+  const next=e=>rel(item.position.x*innerWidth+e.clientX-start.x+surface.scrollLeft-start.sx,item.position.y*innerHeight+e.clientY-start.y+surface.scrollTop-start.sy);
+  button.onpointerdown=e=>{if(e.button!==0||!e.isPrimary)return;dragged=false;start={x:e.clientX,y:e.clientY,sx:surface.scrollLeft,sy:surface.scrollTop};tile.style.zIndex=++topLayer;button.setPointerCapture(e.pointerId)};
+  button.onpointermove=e=>{if(!start||!e.isPrimary)return;if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>5)dragged=true;if(dragged)place(tile,next(e))};
+  button.onpointercancel=()=>{start=null;place(tile,item.position)};
+  button.onpointerup=e=>{if(start&&e.isPrimary&&dragged)edit(entry,{position:next(e)});start=null};
+  button.onclick=e=>{if(!dragged||e.detail===0)viewer(item)};
+  button.onkeydown=e=>{const d={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];if(d){e.preventDefault();edit(entry,{position:rel(item.position.x*innerWidth+d[0],item.position.y*innerHeight+d[1])}).then(()=>entry.tile.querySelector('button').focus())}};
+  const tools=el('div');tools.className='tools';
+  for(const [symbol,label,action] of [['✎','Rename',()=>{const title=prompt('Name',item.title)?.trim();if(title)edit(entry,{title:title.slice(0,80)})}],['×','Remove',()=>{if(confirm('Remove '+item.title+' from '+(password&&!item.local?'the shared':'your')+' board?'))edit(entry,{hidden:true})}]]){
+    const b=el('button');b.textContent=symbol;b.title=label;b.setAttribute('aria-label',label+' '+item.title);b.onclick=action;tools.append(b)
+  }
+  tile.append(button,tools);board.append(tile);
 }
-function render(){
-  const entries=$('entries');entries.replaceChildren();
-  const matches=items.filter(x=>x.title.toLowerCase().includes($('search').value.trim().toLowerCase()));
-  $('count').textContent=matches.length+' '+(matches.length===1?'pair':'pairs');
-  if(!matches.length)entries.append(element('p','','No matching pairs.'));
-  entries.classList.toggle('board',board);
-  entries.style.height=board?Math.max(580,items.length*280)+'px':'';
-  for(const item of matches){
-    const tile=element('article','tile');
-    if(!board)entries.append(tile);
-    const heading=element('div','pairhead');heading.append(element('h2','',item.title));tile.append(heading);
-    if(password){
-      const actions=element('div','actions');
-
-      actions.append(button('Rename',()=>{const title=prompt('Pair name',item.title)?.trim();if(title)change(item,'rename',{title})}),button('Swap sides',()=>change(item,'swap',{swapped:!item.swapped})),button('Delete',()=>{if(confirm('Delete “'+item.title+'” from your gallery?'))change(item,'delete')}));
-      tile.append(actions);
-    }
-    const grid=element('div','grid');tile.append(grid);
-    for(const isModel of (item.swapped?[true,false]:[false,true])){
-      const card=element('button','card'),art=element('div','art'+(isModel?' model':'')),img=new Image();
-      img.src=isModel?item.poster:item.image;img.alt=item.title;img.loading='lazy';art.append(img);
-      if(isModel)art.append(element('span','badge','◇  Open in 3D'));
-      const cap=element('div','caption');cap.append(element('span','',isModel?'3D model':'Reference image'),element('small','',isModel?'GLB':'IMAGE'));
-      card.append(art,cap);card.onclick=()=>openAsset(item,isModel);if(!board){grid.append(card);continue}
-      const box=isModel?'model':'image', right=isModel!==Boolean(item.swapped);
-      const fallback={x:right?.96:.04,y:item.position?.y??(items.length===1?.10:items.indexOf(item)/(items.length-1))};
-      const position=(!password&&personal.get(item.id+'/'+box))||item.positions?.[box]||fallback;
-      img.draggable=false;card.classList.add('box');card.setAttribute('aria-label',item.title+' '+box+'. Drag or use arrow keys to move. Activate to open.');
-      cap.prepend(element('strong','',item.title));entries.append(card);
-      place(card,position);enableDrag(card,item,box,position);
-    }
+function add(entry){entries.set(entry.id,entry);draw(entry)}
+function shared(row,index){
+  for(const kind of ['image','model']){
+    if(!row[kind]||row.hidden?.[kind])continue;
+    const right=(kind==='model')!==Boolean(row.swapped);
+    add({id:row.id+'/'+kind,row:row.id,single:!!row.kind,kind,url:row[kind],poster:kind==='model'?row.poster:null,title:row.names?.[kind]||row.title,position:row.positions?.[kind]||{x:right?.53:.07,y:row.position?.y??(.19+index*.62)}})
   }
 }
-$('search').oninput=render;
-$('add').onclick=()=>$('upload').showModal();
+const sample={id:'sample',title:'Fractured Hollow Mask',image:'/assets/concept.png',poster:'/assets/render.png',model:'/assets/mask.glb'};
+async function init(){
+  try{for(const item of await storage('layout','getAll'))overrides.set(item.id,item);
+    for(const file of await storage('files','getAll'))add({...file,local:true,url:URL.createObjectURL(file.blob)});
+  }catch{say('Browser storage unavailable. Local drops cannot be saved.')}
+  try{const r=await fetch('/api/gallery');if(!r.ok)throw Error();(await r.json()).forEach(shared)}
+  catch{shared(sample,0);say('Shared gallery unavailable. You can still drop files here.')}
+}
+async function ingest(files,x,y){
+  const failures=[];let added=0;
+  for(const [i,file] of Array.from(files).entries()){
+    try{
+      const kind=/\.glb$/i.test(file.name)?'model':'image';
+      if(kind==='image'&&!file.type.startsWith('image/'))throw Error('Choose an image or GLB.');
+      if(kind==='model'&&new TextDecoder().decode(await file.slice(0,4).arrayBuffer())!=='glTF')throw Error('Invalid GLB.');
+      const title=file.name.replace(/\.[^.]+$/,'').slice(0,80)||'Untitled';
+      const position=rel(x+i%3*36,y+Math.floor(i/3)*110+i%3*42);
+      const id=crypto.randomUUID();
+      if(password){
+        const ext=kind==='model'?'glb':({'image/jpeg':'jpg','image/png':'png','image/webp':'webp'})[file.type];
+        if(!ext)throw Error('Use PNG, JPEG or WebP for shared images.');
+        say('Publishing '+file.name+'…');
+        const result=await upload('media/'+id+'/'+kind+'.'+ext,file,{access:'public',handleUploadUrl:'/api/gallery',clientPayload:password,contentType:kind==='model'?'model/gltf-binary':file.type,multipart:file.size>8*1024*1024});
+        shared(await api({kind,title,path:result.pathname,position}),0);
+      }else{
+        const item={id,kind,title,position,blob:file};await storage('files','put',item);
+        add({...item,local:true,url:URL.createObjectURL(file)});
+      }
+      added++;
+    }catch(error){failures.push(file.name+' — '+error.message)}
+  }
+  say([added?'Added '+added+' to '+(password?'the shared board.':'this browser.'):'',...failures].filter(Boolean).join(' '));
+}
+window.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();document.body.classList.add('drop')}});
+window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')});
+window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');if(e.dataTransfer.files.length)ingest(e.dataTransfer.files,surface.scrollLeft+Math.min(e.clientX,innerWidth*.80),surface.scrollTop+Math.max(66,e.clientY-36))});
+$('add').onclick=()=>$('files').click();
+$('files').onchange=e=>{ingest([...e.target.files],surface.scrollLeft+innerWidth*.16,surface.scrollTop+innerHeight*.22);e.target.value=''};
+$('manage').onclick=()=>{if(!password){$('owner').showModal();return}password='';$('manage').textContent='Manage';entries.forEach(draw);say('Personal board · Files stay in this browser.')};
+$('owner').querySelector('form').onsubmit=async e=>{e.preventDefault();try{const value=$('password').value;const response=await fetch('/api/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'login',password:value})});const result=await response.json();if(!response.ok)throw Error(result.error);password=value;$('password').value='';$('error').textContent='';$('owner').close();$('manage').textContent='Lock';entries.forEach(draw);say('Shared editing · Dropped files will be public.')}catch(error){$('error').textContent=error.message}};
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('viewer').onclose=()=>$('stage').replaceChildren();
-render();
-fetch('/api/gallery').then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{items.splice(0,items.length,...rows);render()}).catch(()=>{$('status').textContent='Saved uploads could not be loaded. Refresh to try again.'});
-$('form').onsubmit=async event=>{
-  event.preventDefault();
-  const form=event.target,btn=form.querySelector('button'),data=new FormData(form),folder='media/'+crypto.randomUUID()+'/';
-  btn.disabled=true;
-  try{
-    const paths={};
-    for(const key of ['image','model','poster']){
-      const file=data.get(key);
-      if(!file.size && key==='poster'){paths.poster=paths.image;continue}
-      const ext=key==='model'?'glb':({'image/webp':'webp','image/png':'png','image/jpeg':'jpg'})[file.type];
-      if(!ext)throw Error('Choose a PNG, JPEG or WebP image.');
-      if(key==='model'&&new TextDecoder().decode(await file.slice(0,4).arrayBuffer())!=='glTF') throw Error('Choose a binary glTF (.glb) model.');
-      $('progress').textContent='Uploading '+key+'…';
-      const uploaded=await upload(folder+key+'.'+ext,file,{access:'public',handleUploadUrl:'/api/gallery',clientPayload:data.get('password'),contentType:key==='model'?'model/gltf-binary':file.type,multipart:file.size>8*1024*1024});
-      paths[key]=uploaded.pathname;
-    }
-    const res=await fetch('/api/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...paths,title:data.get('title'),password:data.get('password')})});
-    const row=await res.json();if(!res.ok)throw Error(row.error);
-    items.unshift(row);$('search').value='';render();form.reset();$('upload').close();$('progress').textContent='';$('status').textContent='Pair uploaded.';
-  }catch(error){$('progress').textContent=error.message}finally{btn.disabled=false}
-};
+window.addEventListener('resize',()=>entries.forEach(entry=>{if(entry.tile)place(entry.tile,displayed(entry).position)}));
+import('@google/model-viewer').catch(()=>say('The 3D viewer could not load. Refresh to try again.'));
+init();

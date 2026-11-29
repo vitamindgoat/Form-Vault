@@ -32,6 +32,8 @@ async function collection() {
     if(change.action==='delete')rows.delete(row.id);
     if(change.action==='rename')row.title=change.title;
     if(change.action==='move')row.position=change.position;
+    if(change.action==='renameBox')row.names={...row.names,[change.box]:change.title};
+    if(change.action==='hideBox')row.hidden={...row.hidden,[change.box]:true};
     if(change.action==='moveBox')row.positions={...row.positions,[change.box]:change.position};
     if(change.action==='swap')row.swapped=change.swapped;
   }
@@ -61,7 +63,11 @@ export default async function handler(req,res) {
       const row=rows.find(item=>item.id===id);
       if(!row)return res.status(404).json({error:'Pair no longer exists.'});
       const change={action,id};
-      if(action==='rename'){
+      if(['renameBox','hideBox'].includes(action)){
+        if(!['image','model'].includes(req.body.box))throw Error('Invalid box.');
+        change.box=req.body.box;
+      }
+      if(action==='rename'||action==='renameBox'){
         const title=req.body.title;
         if(typeof title!=='string'||!title.trim()||title.length>80)throw Error('Use a name of 1 to 80 characters.');
         change.title=title.trim();
@@ -71,13 +77,13 @@ export default async function handler(req,res) {
           change.box=req.body.box;
         }
         const pos=req.body.position;
-        if(!pos||![pos.x,pos.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1))throw Error('Invalid position.');
+        if(!pos||![pos.x,pos.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100000))throw Error('Invalid position.');
         change.position={x:pos.x,y:pos.y};
       }else if(action==='swap')change.swapped=Boolean(req.body.swapped);
-      else if(action!=='delete')throw Error('Unknown action.');
+      else if(!['delete','hideBox'].includes(action))throw Error('Unknown action.');
       await put('changes/'+Date.now()+'-'+randomUUID()+'.json',JSON.stringify(change),{access:'public'});
       if(action==='delete'&&id!=='sample'){
-        const unused=[...new Set([row.model,row.poster,row.image])].filter(url=>!rows.some(other=>other.id!==id&&[other.model,other.poster,other.image].includes(url)));
+        const unused=[...new Set([row.model,row.poster,row.image].filter(Boolean))].filter(url=>!rows.some(other=>other.id!==id&&[other.model,other.poster,other.image].includes(url)));
         if(unused.length)await del(unused);
         await del(id);
       }
@@ -86,11 +92,20 @@ export default async function handler(req,res) {
     const {title,image,poster,model}=req.body;
     if(typeof title!=='string'||!title.trim()||title.length>80) throw Error('Enter a model name.');
     const urls={};
-    for(const [key,path] of Object.entries({image,poster,model})){
+    const kind=req.body.kind;
+    if(kind && !['image','model'].includes(kind))throw Error('Invalid asset kind.');
+    const assets=kind ? {[kind]:req.body.path} : {image,poster,model};
+    for(const [key,path] of Object.entries(assets)){
       if(typeof path!=='string'||!pathPattern.test(path)|| (key==='model')!==path.endsWith('.glb')) throw Error('Invalid asset.');
       urls[key]=(await head(path)).url;
     }
     const entry={title:title.trim(),...urls};
+    if(kind){
+      entry.kind=kind;
+      const p=req.body.position;
+      if(!p||![p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100000))throw Error('Invalid position.');
+      entry.positions={[kind]:p};
+    }
     const path='entries/'+randomUUID()+'.json';
     await put(path,JSON.stringify(entry),{access:'public',contentType:'application/json'});
     return res.status(201).json({...entry,id:path});

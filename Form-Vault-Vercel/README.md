@@ -1,15 +1,6 @@
 # Form Vault
+A full-page free board. Drop multiple images or self-contained GLB models onto the page, or use Add files. Drag individual cards, use the arrow keys on a focused card, or click to open the viewer. The pencil renames a card and × removes it.
 
-Deploy this folder as a Vercel project. If you import the whole workspace repository, select Form-Vault-Vercel as its Root Directory. Use the Vite preset, npm run build and dist as the output directory.
+By default files and layout are personal to this browser and origin. Clearing site data removes local files. Unlock Manage before dropping files to publish to the shared board. Existing paired uploads appear as separate cards.
 
-1. In the Vercel project's Storage tab create a **public Vercel Blob store** and connect it to the project. This provides BLOB_READ_WRITE_TOKEN.
-2. Add GALLERY_PASSWORD in the project's Environment Variables. Use a long unique password and keep it private.
-3. Deploy or redeploy. Open Upload pair and enter the owner password to publish a reference image, GLB model and optional preview image. Files in the gallery are public.
-
-The included Fractured Hollow Mask opens immediately. Drag the model to rotate and scroll or pinch to zoom. The image formats are PNG, JPEG and WebP (up to 20 MiB each). Models must be self-contained GLB files up to 200 MiB.
-
-For local gallery preview use npm install and npm run dev. For uploads use Vercel dev with the connected project's environment. A failed upload can leave unlisted files in Blob storage.
-
-The gallery opens on the free board. Drag either box independently or use the arrow keys when a box has focus. Click to open its image or model. Guest positions are saved on this device. Unlock Manage to save shared positions. Use List view while unlocked to rename, swap or delete pairs. Lock gallery ends management mode.
-
-Deleting an uploaded pair removes its gallery record and unshared uploaded files. Deleting the bundled sample hides it from the gallery. In the viewer, drag to orbit, right-drag or use two fingers to pan, and choose Reset view to return to the starting angle.
+Deploy the Form-Vault-Vercel folder using the Vite preset on Vercel. Connect a public Blob store and set GALLERY_PASSWORD for shared editing. Shared uploads support PNG, JPEG, WebP and GLB. Run npm install and npm run dev for local development.
