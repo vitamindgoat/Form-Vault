@@ -77,7 +77,7 @@ export default async function handler(req,res) {
           change.box=req.body.box;
         }
         const pos=req.body.position;
-        if(!pos||![pos.x,pos.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100000))throw Error('Invalid position.');
+        if(!pos||![pos.x,pos.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=100000))throw Error('Invalid position.');
         change.position={x:pos.x,y:pos.y};
       }else if(action==='swap')change.swapped=Boolean(req.body.swapped);
       else if(!['delete','hideBox'].includes(action))throw Error('Unknown action.');
@@ -103,7 +103,7 @@ export default async function handler(req,res) {
     if(kind){
       entry.kind=kind;
       const p=req.body.position;
-      if(!p||![p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100000))throw Error('Invalid position.');
+      if(!p||![p.x,p.y].every(n=>Number.isFinite(n)&&Math.abs(n)<=100000))throw Error('Invalid position.');
       entry.positions={[kind]:p};
     }
     const path='entries/'+randomUUID()+'.json';

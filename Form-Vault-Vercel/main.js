@@ -21,7 +21,36 @@ async function api(body){
   return data;
 }
 const el=tag=>document.createElement(tag);
-const rel=(x,y)=>({x:Math.max(0,x)/innerWidth,y:Math.max(0,y)/innerHeight});
+const rel=(x,y)=>({x:x/innerWidth,y:y/innerHeight});
+const camera={x:0,y:0,zoom:1};
+const world=(x,y)=>({x:(x-camera.x)/camera.zoom,y:(y-camera.y)/camera.zoom});
+function paintCamera(){
+  board.style.transform='translate('+camera.x+'px,'+camera.y+'px) scale('+camera.zoom+')';
+  surface.style.backgroundPosition=camera.x+'px '+camera.y+'px';
+  const spacing=18*camera.zoom;
+  surface.style.backgroundSize=spacing+'px '+spacing+'px';
+}
+surface.addEventListener('wheel',event=>{
+  event.preventDefault();
+  const anchor=world(event.clientX,event.clientY);
+  const unit=event.deltaMode===1?16:event.deltaMode===2?innerHeight:1;
+  camera.zoom=Math.max(.15,Math.min(6,camera.zoom*Math.exp(-event.deltaY*unit*.0015)));
+  camera.x=event.clientX-anchor.x*camera.zoom;
+  camera.y=event.clientY-anchor.y*camera.zoom;
+  paintCamera();
+},{passive:false});
+let pan;
+surface.onpointerdown=e=>{
+  if(e.button!==0||!e.isPrimary||e.target.closest('.tile'))return;
+  pan={x:e.clientX-camera.x,y:e.clientY-camera.y};
+  surface.setPointerCapture(e.pointerId);surface.classList.add('panning');
+};
+surface.onpointermove=e=>{
+  if(!pan||!e.isPrimary)return;
+  camera.x=e.clientX-pan.x;camera.y=e.clientY-pan.y;paintCamera();
+};
+surface.onlostpointercapture=e=>{if(e.target===surface){pan=null;surface.classList.remove('panning')}};
+
 function displayed(entry){return {...entry,...(!password||entry.local?overrides.get(entry.id):{})}}
 function viewer(entry){
   const media=el(entry.kind==='model'?'model-viewer':'img');media.src=entry.url;media.alt=entry.title;
@@ -57,8 +86,8 @@ function draw(entry){
   const cap=el('span');cap.className='caption';const name=el('span'), kind=el('small');
   name.textContent=item.title;kind.textContent=item.kind==='model'?'3D model':'Image';cap.append(name,kind);button.append(art,cap);
   let start=null,dragged=false;
-  const next=e=>rel(item.position.x*innerWidth+e.clientX-start.x+surface.scrollLeft-start.sx,item.position.y*innerHeight+e.clientY-start.y+surface.scrollTop-start.sy);
-  button.onpointerdown=e=>{if(e.button!==0||!e.isPrimary)return;dragged=false;start={x:e.clientX,y:e.clientY,sx:surface.scrollLeft,sy:surface.scrollTop};tile.style.zIndex=++topLayer;button.setPointerCapture(e.pointerId)};
+  const next=e=>rel(item.position.x*innerWidth+(e.clientX-start.x)/camera.zoom,item.position.y*innerHeight+(e.clientY-start.y)/camera.zoom);
+  button.onpointerdown=e=>{if(e.button!==0||!e.isPrimary)return;dragged=false;start={x:e.clientX,y:e.clientY};tile.style.zIndex=++topLayer;button.setPointerCapture(e.pointerId)};
   button.onpointermove=e=>{if(!start||!e.isPrimary)return;if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>5)dragged=true;if(dragged)place(tile,next(e))};
   button.onpointercancel=()=>{start=null;place(tile,item.position)};
   button.onpointerup=e=>{if(start&&e.isPrimary&&dragged)edit(entry,{position:next(e)});start=null};
@@ -113,9 +142,9 @@ async function ingest(files,x,y){
 }
 window.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();document.body.classList.add('drop')}});
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')});
-window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');if(e.dataTransfer.files.length)ingest(e.dataTransfer.files,surface.scrollLeft+Math.min(e.clientX,innerWidth*.80),surface.scrollTop+Math.max(66,e.clientY-36))});
+window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');if(e.dataTransfer.files.length){const p=world(e.clientX,e.clientY);ingest(e.dataTransfer.files,p.x,p.y)}});
 $('add').onclick=()=>$('files').click();
-$('files').onchange=e=>{ingest([...e.target.files],surface.scrollLeft+innerWidth*.16,surface.scrollTop+innerHeight*.22);e.target.value=''};
+$('files').onchange=e=>{const p=world(innerWidth*.16,innerHeight*.22);ingest([...e.target.files],p.x,p.y);e.target.value=''};
 $('manage').onclick=()=>{if(!password){$('owner').showModal();return}password='';$('manage').textContent='Manage';entries.forEach(draw);say('Personal board · Files stay in this browser.')};
 $('owner').querySelector('form').onsubmit=async e=>{e.preventDefault();try{const value=$('password').value;const response=await fetch('/api/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'login',password:value})});const result=await response.json();if(!response.ok)throw Error(result.error);password=value;$('password').value='';$('error').textContent='';$('owner').close();$('manage').textContent='Lock';entries.forEach(draw);say('Shared editing · Dropped files will be public.')}catch(error){$('error').textContent=error.message}};
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
