@@ -2,7 +2,9 @@ import {upload} from '@vercel/blob/client';
 const $=id=>document.getElementById(id);
 const sample={id:'sample',title:'Fractured Hollow Mask',image:'/assets/concept.png',poster:'/assets/render.png',model:'/assets/mask.glb'};
 const items=[sample];
-let password='',board=false;
+let password='',board=true;
+const personal=new Map();
+try{for(const [k,v] of JSON.parse(localStorage.getItem('box-layout')||'[]'))personal.set(k,v)}catch{}
 const button=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b};
 async function request(body){
   const res=await fetch('/api/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -15,6 +17,7 @@ async function change(item,action,data={}){
   try{
     await request({id:item.id,password,action,...data});
     if(action==='delete')items.splice(items.indexOf(item),1);
+    else if(action==='moveBox')item.positions={...item.positions,[data.box]:data.position};
     else Object.assign(item,data);
     $('status').textContent=action==='delete'?'Pair deleted.':'Changes saved.';
   }catch(error){$('status').textContent=error.message}
@@ -30,26 +33,46 @@ $('unlock').onsubmit=async e=>{
   try{await request({action:'login',password:value});password=value;e.target.reset();$('authStatus').textContent='';$('login').close();$('manage').textContent='Lock gallery';render()}
   catch(error){$('authStatus').textContent=error.message}
 };
+$('layout').textContent='List view';
 $('layout').onclick=()=>{board=!board;$('layout').textContent=board?'List view':'Free board';render()};
-function movable(tile,item,position){
-  const handle=button('✥ Move',()=>{});
-  handle.className='move';
-  handle.title='Drag to place, or use the arrow keys';
-  let start;
-  const positionAt=(x,y)=>({x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))});
-  handle.onpointerdown=e=>{
-    if(e.button!==0)return;
-    start={x:e.clientX,y:e.clientY};handle.setPointerCapture(e.pointerId);
+function enableDrag(card,item,box,position){
+  let start,dragged=false;
+  const key=item.id+'/'+box;
+  function save(next){
+    position=next;
+    place(card,next);
+    if(password){change(item,'moveBox',{box,position:next});return}
+    personal.set(key,next);
+    try{localStorage.setItem('box-layout',JSON.stringify([...personal]));$('status').textContent='Layout saved on this device.'}
+    catch{$('status').textContent='Layout updated for this visit.'}
+  }
+  const clamp=n=>Math.max(0,Math.min(1,n));
+  function relative(dx,dy){
+    const parent=card.parentElement;
+    return {x:clamp(position.x+dx/Math.max(1,parent.clientWidth-card.offsetWidth)),y:clamp(position.y+dy/Math.max(1,parent.clientHeight-card.offsetHeight))};
+  }
+  card.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0)return;
+    dragged=false;start={x:e.clientX,y:e.clientY};
+    card.setPointerCapture(e.pointerId);
   };
-  const target=e=>positionAt(position.x+(e.clientX-start.x)/Math.max(1,tile.parentNode.clientWidth-tile.offsetWidth),position.y+(e.clientY-start.y)/Math.max(1,tile.parentNode.clientHeight-tile.offsetHeight));
-  handle.onpointermove=e=>{if(start)place(tile,target(e))};
-  handle.onpointercancel=()=>{start=null;place(tile,position)};
-  handle.onpointerup=e=>{if(start){const next=target(e);start=null;change(item,'move',{position:next})}};
-  handle.onkeydown=e=>{
-    const delta={ArrowLeft:[-.05,0],ArrowRight:[.05,0],ArrowUp:[0,-.05],ArrowDown:[0,.05]}[e.key];
-    if(delta){e.preventDefault();change(item,'move',{position:positionAt(position.x+delta[0],position.y+delta[1])})}
+  card.onpointermove=e=>{
+    if(!start||!e.isPrimary)return;
+    const dx=e.clientX-start.x,dy=e.clientY-start.y;
+    if(Math.hypot(dx,dy)>5)dragged=true;
+    if(dragged)place(card,relative(dx,dy));
   };
-  return handle;
+  card.onpointercancel=()=>{start=null;place(card,position)};
+  card.onpointerup=e=>{
+    if(!start||!e.isPrimary)return;
+    if(dragged)save(relative(e.clientX-start.x,e.clientY-start.y));
+    start=null;
+  };
+  card.onkeydown=e=>{
+    const delta={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];
+    if(delta){e.preventDefault();save(relative(...delta))}
+  };
+  card.onclick=e=>{if(e.detail===0||!dragged)openAsset(item,box==='model');dragged=false};
 }
 function place(tile,p){
   tile.style.left=p.x*100+'%';tile.style.top=p.y*100+'%';
@@ -80,13 +103,11 @@ function render(){
   entries.style.height=board?Math.max(580,items.length*280)+'px':'';
   for(const item of matches){
     const tile=element('article','tile');
-    entries.append(tile);
-    const position=item.position||{x:0.05,y:items.length===1?.12:items.indexOf(item)/(items.length-1)};
-    if(board)place(tile,position);
+    if(!board)entries.append(tile);
     const heading=element('div','pairhead');heading.append(element('h2','',item.title));tile.append(heading);
     if(password){
       const actions=element('div','actions');
-      if(board)actions.append(movable(tile,item,position));
+
       actions.append(button('Rename',()=>{const title=prompt('Pair name',item.title)?.trim();if(title)change(item,'rename',{title})}),button('Swap sides',()=>change(item,'swap',{swapped:!item.swapped})),button('Delete',()=>{if(confirm('Delete “'+item.title+'” from your gallery?'))change(item,'delete')}));
       tile.append(actions);
     }
@@ -96,7 +117,13 @@ function render(){
       img.src=isModel?item.poster:item.image;img.alt=item.title;img.loading='lazy';art.append(img);
       if(isModel)art.append(element('span','badge','◇  Open in 3D'));
       const cap=element('div','caption');cap.append(element('span','',isModel?'3D model':'Reference image'),element('small','',isModel?'GLB':'IMAGE'));
-      card.append(art,cap);card.onclick=()=>openAsset(item,isModel);grid.append(card);
+      card.append(art,cap);card.onclick=()=>openAsset(item,isModel);if(!board){grid.append(card);continue}
+      const box=isModel?'model':'image', right=isModel!==Boolean(item.swapped);
+      const fallback={x:right?.96:.04,y:item.position?.y??(items.length===1?.10:items.indexOf(item)/(items.length-1))};
+      const position=(!password&&personal.get(item.id+'/'+box))||item.positions?.[box]||fallback;
+      img.draggable=false;card.classList.add('box');card.setAttribute('aria-label',item.title+' '+box+'. Drag or use arrow keys to move. Activate to open.');
+      cap.prepend(element('strong','',item.title));entries.append(card);
+      place(card,position);enableDrag(card,item,box,position);
     }
   }
 }

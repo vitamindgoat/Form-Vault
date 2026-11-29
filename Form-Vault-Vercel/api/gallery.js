@@ -32,6 +32,7 @@ async function collection() {
     if(change.action==='delete')rows.delete(row.id);
     if(change.action==='rename')row.title=change.title;
     if(change.action==='move')row.position=change.position;
+    if(change.action==='moveBox')row.positions={...row.positions,[change.box]:change.position};
     if(change.action==='swap')row.swapped=change.swapped;
   }
   return [...rows.values()];
@@ -64,7 +65,11 @@ export default async function handler(req,res) {
         const title=req.body.title;
         if(typeof title!=='string'||!title.trim()||title.length>80)throw Error('Use a name of 1 to 80 characters.');
         change.title=title.trim();
-      }else if(action==='move'){
+      }else if(action==='move'||action==='moveBox'){
+        if(action==='moveBox'){
+          if(!['image','model'].includes(req.body.box))throw Error('Invalid box.');
+          change.box=req.body.box;
+        }
         const pos=req.body.position;
         if(!pos||![pos.x,pos.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1))throw Error('Invalid position.');
         change.position={x:pos.x,y:pos.y};

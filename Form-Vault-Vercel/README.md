@@ -10,6 +10,6 @@ The included Fractured Hollow Mask opens immediately. Drag the model to rotate a
 
 For local gallery preview use npm install and npm run dev. For uploads use Vercel dev with the connected project's environment. A failed upload can leave unlisted files in Blob storage.
 
-Choose **Manage** and enter the owner password to rename pairs, swap the reference and preview, or delete a pair. Choose **Free board** and drag a pair by its Move handle to place it anywhere on the board. The arrow keys also move a focused handle. Visitors can switch between the list and your saved board. Lock gallery ends management mode.
+The gallery opens on the free board. Drag either box independently or use the arrow keys when a box has focus. Click to open its image or model. Guest positions are saved on this device. Unlock Manage to save shared positions. Use List view while unlocked to rename, swap or delete pairs. Lock gallery ends management mode.
 
 Deleting an uploaded pair removes its gallery record and unshared uploaded files. Deleting the bundled sample hides it from the gallery. In the viewer, drag to orbit, right-drag or use two fingers to pan, and choose Reset view to return to the starting angle.
