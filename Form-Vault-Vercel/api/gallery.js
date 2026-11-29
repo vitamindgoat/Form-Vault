@@ -1,4 +1,4 @@
-import { list, put, head } from '@vercel/blob';
+import { list, put, head, del } from '@vercel/blob';
 import { handleUpload } from '@vercel/blob/client';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 const digest = value => createHash('sha256').update(value).digest();
@@ -7,22 +7,40 @@ function authorize(password) {
       !timingSafeEqual(digest(password), digest(process.env.GALLERY_PASSWORD))) throw Error('Incorrect owner password.');
 }
 const pathPattern = /^media\/[a-f0-9-]{36}\/(image|poster|model)\.(png|jpg|webp|glb)$/;
+const sample={id:'sample',title:'Fractured Hollow Mask',image:'/assets/concept.png',poster:'/assets/render.png',model:'/assets/mask.glb'};
+async function records(prefix) {
+  const blobs=[];
+  let cursor;
+  do {
+    const page=await list({prefix,cursor});
+    blobs.push(...page.blobs);
+    cursor=page.cursor;
+  } while(cursor);
+  return Promise.all(blobs.sort((a,b)=>a.pathname.localeCompare(b.pathname)).map(async blob=>{
+    const response=await fetch(blob.url);
+    if(!response.ok) throw Error('Gallery unavailable.');
+    return {...await response.json(),path:blob.pathname,date:Number(blob.uploadedAt)};
+  }));
+}
+async function collection() {
+  const [entries,changes]=await Promise.all([records('entries/'),records('changes/')]);
+  const rows=new Map(entries.sort((a,b)=>b.date-a.date).map(({path,date,...row})=>[path,{...row,id:path}]));
+  rows.set(sample.id,{...sample});
+  for(const change of changes){
+    const row=rows.get(change.id);
+    if(!row)continue;
+    if(change.action==='delete')rows.delete(row.id);
+    if(change.action==='rename')row.title=change.title;
+    if(change.action==='move')row.position=change.position;
+    if(change.action==='swap')row.swapped=change.swapped;
+  }
+  return [...rows.values()];
+}
 export default async function handler(req,res) {
   try {
     if(req.method === 'GET'){
-      if(!process.env.BLOB_READ_WRITE_TOKEN) return res.json([]);
-      let cursor, blobs=[];
-      do {
-        const page=await list({prefix:'entries/',cursor});
-        blobs.push(...page.blobs);
-        cursor=page.cursor;
-      } while(cursor);
-      const rows=await Promise.all(blobs.sort((a,b)=>b.uploadedAt-a.uploadedAt).map(async b=>{
-        const response=await fetch(b.url);
-        if(!response.ok) throw Error('Gallery unavailable.');
-        return response.json();
-      }));
-      return res.json(rows);
+      res.setHeader('Cache-Control','no-store');
+      return res.json(process.env.BLOB_READ_WRITE_TOKEN ? await collection() : [sample]);
     }
     if(req.method!=='POST')return res.status(405).end();
     if(!process.env.BLOB_READ_WRITE_TOKEN || !process.env.GALLERY_PASSWORD) return res.status(503).json({error:'Connect Vercel Blob and set GALLERY_PASSWORD to enable uploads.'});
@@ -35,6 +53,31 @@ export default async function handler(req,res) {
       return res.json(result);
     }
     authorize(req.body.password);
+    const {action,id}=req.body;
+    if(action==='login')return res.json({ok:true});
+    if(action){
+      const rows=await collection();
+      const row=rows.find(item=>item.id===id);
+      if(!row)return res.status(404).json({error:'Pair no longer exists.'});
+      const change={action,id};
+      if(action==='rename'){
+        const title=req.body.title;
+        if(typeof title!=='string'||!title.trim()||title.length>80)throw Error('Use a name of 1 to 80 characters.');
+        change.title=title.trim();
+      }else if(action==='move'){
+        const pos=req.body.position;
+        if(!pos||![pos.x,pos.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1))throw Error('Invalid position.');
+        change.position={x:pos.x,y:pos.y};
+      }else if(action==='swap')change.swapped=Boolean(req.body.swapped);
+      else if(action!=='delete')throw Error('Unknown action.');
+      await put('changes/'+Date.now()+'-'+randomUUID()+'.json',JSON.stringify(change),{access:'public'});
+      if(action==='delete'&&id!=='sample'){
+        const unused=[...new Set([row.model,row.poster,row.image])].filter(url=>!rows.some(other=>other.id!==id&&[other.model,other.poster,other.image].includes(url)));
+        if(unused.length)await del(unused);
+        await del(id);
+      }
+      return res.json(change);
+    }
     const {title,image,poster,model}=req.body;
     if(typeof title!=='string'||!title.trim()||title.length>80) throw Error('Enter a model name.');
     const urls={};
@@ -43,7 +86,8 @@ export default async function handler(req,res) {
       urls[key]=(await head(path)).url;
     }
     const entry={title:title.trim(),...urls};
-    await put('entries/'+randomUUID()+'.json',JSON.stringify(entry),{access:'public',contentType:'application/json'});
-    return res.status(201).json(entry);
+    const path='entries/'+randomUUID()+'.json';
+    await put(path,JSON.stringify(entry),{access:'public',contentType:'application/json'});
+    return res.status(201).json({...entry,id:path});
   }catch(error){return res.status(req.method==='GET'?503:400).json({error:error.message});}
 }
